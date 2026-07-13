@@ -17,13 +17,13 @@ Install these first:
 
 1. **[Bun](https://bun.sh/)** `1.3.1+` (package manager and runtime)
 2. **[Git](https://git-scm.com/)**
-3. **[Docker Desktop](https://www.docker.com/products/docker-desktop/)** (easiest way to run Redis + Qdrant locally)
+3. **[Docker Desktop](https://www.docker.com/products/docker-desktop/)** (for Redis + Qdrant)
 4. A **[Google AI (Gemini) API key](https://aistudio.google.com/apikey)**
-5. A **MongoDB** database — either:
-   - free [MongoDB Atlas](https://www.mongodb.com/cloud/atlas) cluster, or
-   - MongoDB running locally
+5. **[MongoDB Community](https://www.mongodb.com/try/download/community)** installed locally + **[MongoDB Compass](https://www.mongodb.com/products/tools/compass)** (or Atlas — see below)
 
 Optional but useful: a code editor like [VS Code](https://code.visualstudio.com/) or Cursor.
+
+> **Prisma + local Mongo:** Prisma needs MongoDB to run as a **replica set**. A default Windows install is standalone and will error on chat session create until you enable a single-node replica set (steps below). Compass still works the same afterward.
 
 ### Install Bun
 
@@ -64,7 +64,38 @@ From the **repo root**:
 bun install
 ```
 
-### 3. Start Redis and Qdrant (Docker)
+### 3. Enable a replica set on local MongoDB (Windows)
+
+Everyone on the team uses a locally installed MongoDB + Compass. Do this **once** per machine — Compass keeps working after.
+
+1. Open **Services** (`Win + R` → `services.msc`) and stop **MongoDB Server** (`MongoDB`).
+2. Edit the Mongo config (usually `C:\Program Files\MongoDB\Server\<version>\bin\mongod.cfg`) as Administrator. Under `replication:` add:
+
+```yaml
+replication:
+  replSetName: rs0
+```
+
+If `replication:` is missing, add that whole block at the bottom of the file.
+
+3. Start **MongoDB Server** again from Services.
+4. Open **mongosh** (or Compass → Open MongoDB shell) and run:
+
+```javascript
+rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] })
+```
+
+5. Check it worked:
+
+```javascript
+rs.status().myState
+```
+
+That should print `1` (PRIMARY). In Compass, connect with:
+
+`mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true`
+
+### 4. Start Redis and Qdrant (Docker)
 
 In a terminal (Docker must be running):
 
@@ -80,9 +111,9 @@ Check they are up:
 docker ps
 ```
 
-> **Already have Redis/Qdrant?** Skip this step and point your `.env` at those URLs instead.
+> **Already have Redis/Qdrant?** Skip this and point your `.env` at those URLs instead.
 
-### 4. Create environment files
+### 5. Create environment files
 
 Copy the example files, then edit them with your real values.
 
@@ -108,11 +139,9 @@ Copy-Item apps\client\.env.example apps\client\.env
 Open each `.env` and fill in the placeholders (see [Environment variables](#environment-variables) below). At minimum you must set:
 
 - `GOOGLE_GENERATIVE_AI_API_KEY`
-- `DATABASE_URL` (your MongoDB connection string)
+- `DATABASE_URL` — use the local replica-set URL from `.env.example` (already includes `replicaSet=rs0`)
 
-The example files already work for local Redis + Qdrant started with the Docker commands above.
-
-### 5. Set up the database
+### 6. Set up the database
 
 ```bash
 cd apps/server
@@ -124,7 +153,9 @@ cd ../..
 - `db:generate` — creates the Prisma client
 - `db:push` — syncs the schema to MongoDB (no migration files needed for local setup)
 
-### 6. Load knowledge into Qdrant (embeddings)
+You should then see the `nata-chatbot` database in Compass.
+
+### 7. Load knowledge into Qdrant (embeddings)
 
 The chatbot needs FAQ + website text embedded into Qdrant **once** before chat will answer well:
 
@@ -144,7 +175,7 @@ cd ../..
 
 This uses your Gemini API key and may take a few minutes the first time.
 
-### 7. Run the apps
+### 8. Run the apps
 
 From the **repo root**:
 
@@ -173,7 +204,7 @@ You should see a server log like `server started at http://localhost:4000`.
 | `PORT` | No | API port. Default: `4000`. |
 | `CORS_ORIGIN` | Yes | Exact origin of the client, e.g. `http://localhost:5173`. |
 | `GOOGLE_GENERATIVE_AI_API_KEY` | Yes | Gemini API key for chat + embeddings. |
-| `DATABASE_URL` | Yes | MongoDB connection string. |
+| `DATABASE_URL` | Yes | MongoDB connection string. Local Mongo needs a replica set (`?replicaSet=rs0&directConnection=true`). |
 | `REDIS_URL` | Yes | Redis URL, e.g. `redis://127.0.0.1:6379`. |
 | `QDRANT_URL` | Yes | Qdrant REST URL, e.g. `http://127.0.0.1:6333`. |
 | `QDRANT_API_KEY` | Yes | Qdrant API key. For local Docker without auth, any non-empty string works (e.g. `local-dev-key`). |
@@ -282,10 +313,32 @@ Make sure `apps/server/.env` exists (not only `.env.example`) and every required
 You probably skipped embeddings. Run `bun run generate:embeddings` from `apps/server`. Confirm Qdrant is running (`http://127.0.0.1:6333/dashboard` for local Docker).
 
 **Redis connection errors**  
-Even in development (where rate limiting is skipped), Redis must be reachable. Start the Redis container from step 3, or fix `REDIS_URL`.
+Even in development (where rate limiting is skipped), Redis must be reachable. Start the Redis container from step 4, or fix `REDIS_URL`.
 
 **MongoDB / Prisma errors**  
 Confirm `DATABASE_URL` is correct, then re-run `bun run db:generate` and `bun run db:push` from `apps/server`.
+
+**`Prisma needs to perform transactions, which requires your MongoDB server to be run as a replica set`**  
+Default Windows MongoDB is standalone. Prisma needs a single-node replica set for writes (including creating a chat session). Compass is fine — you’re not switching away from local Mongo.
+
+1. Stop **MongoDB Server** in Services.
+2. Edit `C:\Program Files\MongoDB\Server\<version>\bin\mongod.cfg` (as Admin) and set:
+
+```yaml
+replication:
+  replSetName: rs0
+```
+
+3. Start MongoDB again, then in **mongosh** or the Compass shell:
+
+```javascript
+rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] })
+rs.status().myState // should be 1
+```
+
+4. Set `DATABASE_URL=mongodb://127.0.0.1:27017/nata-chatbot?replicaSet=rs0&directConnection=true` and reconnect Compass with the same URI (without the db name is fine).
+
+You only need to `rs.initiate(...)` once. After that, restarting the MongoDB service keeps the replica set.
 
 **Port already in use**  
 Change `PORT` in the server `.env`, or stop whatever is using `4000` / `5173` / `6379` / `6333`.
