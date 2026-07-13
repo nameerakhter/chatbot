@@ -1,0 +1,6 @@
+{
+  "extends": "@nata-chatbot/config/base.json",
+  "compilerOptions": {
+    "lib": ["ESNext"]
+  }
+}

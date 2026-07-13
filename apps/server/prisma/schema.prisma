@@ -1,0 +1,53 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+enum LanguagePreference {
+  ENGLISH
+  HINDI
+  MIXED
+}
+
+enum ChatType {
+  PUBLIC
+  PRIVATE
+}
+
+model ChatSession {
+  id                 String             @id @default(auto()) @map("_id") @db.ObjectId
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  type               ChatType           @default(PUBLIC)
+  languagePreference LanguagePreference @default(ENGLISH)
+  userId             String?
+  userMetadata       Json?
+  chatMessages       ChatMessage[]
+
+  @@index([userId])
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+model ChatMessage {
+  id           String      @id @default(auto()) @map("_id") @db.ObjectId
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  sessionId    String      @db.ObjectId
+  session      ChatSession @relation(fields: [sessionId], references: [id])
+  role         MessageRole
+  contentParts Json
+  contentText  String      @default("")
+  userId       String?
+
+  @@index([sessionId, createdAt])
+}

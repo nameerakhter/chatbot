@@ -1,0 +1,96 @@
+services:
+  traefik:
+    image: traefik:v3.6.2
+    command: >-
+      --api.insecure=true
+      --providers.docker=true
+      --providers.docker.exposedByDefault=false
+      --ping=true
+      --entrypoints.web.address=:80
+      --entrypoints.websecure.address=:443
+      --entrypoints.web.http.redirections.entrypoint.to=websecure
+      --entrypoints.web.http.redirections.entrypoint.scheme=https
+      --certificatesresolvers.letsencrypt.acme.email=tech@prodios.com
+      --certificatesresolvers.letsencrypt.acme.storage=/ssl/acme.json
+      --certificatesresolvers.letsencrypt.acme.caserver=https://acme-v02.api.letsencrypt.org/directory
+      --certificatesresolvers.letsencrypt.acme.httpchallenge=true
+      --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+      --log.level=DEBUG
+      --log.filepath=
+      --accesslog=true
+      --accesslog.filepath=
+      --accesslog.format=json
+    ports:
+      - 80:80
+      - 443:443
+      - 8080:8080
+    volumes:
+      # Mount docker socket to allow traefik to listen to docker events
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ['CMD', 'traefik', 'healthcheck', '--ping']
+      start_period: 5s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - default
+
+  client:
+    image: 689787741512.dkr.ecr.ap-south-1.amazonaws.com/prodioslabs/natachatbot-client-j37hyk:latest
+    env_file: ./client/.env
+    restart: unless-stopped
+    labels:
+      traefik.enable: 'true'
+      traefik.http.routers.client.rule: Host(`chat.nata-app.org`) && !PathPrefix(`/chatbot/api`)
+      traefik.http.routers.client.entrypoints: web
+      traefik.http.routers.client.middlewares: client-security
+      traefik.http.routers.client-secure.rule: Host(`chat.nata-app.org`) && !PathPrefix(`/chatbot/api`)
+      traefik.http.routers.client-secure.entrypoints: websecure
+      traefik.http.routers.client-secure.tls: true
+      traefik.http.routers.client-secure.tls.certresolver: letsencrypt
+      traefik.http.routers.client.service: client
+      traefik.http.routers.client-secure.service: client
+      traefik.http.middlewares.client-security.headers.customResponseHeaders.X-XSS-Protection: '1; mode=block'
+      traefik.http.middlewares.client-security.headers.customResponseHeaders.X-Content-Type-Options: 'nosniff'
+      traefik.http.middlewares.client-security.headers.customResponseHeaders.Referrer-Policy: 'strict-origin-when-cross-origin'
+      traefik.http.middlewares.client-security.headers.customResponseHeaders.Strict-Transport-Security: 'max-age=31536000; includeSubDomains'
+      traefik.http.middlewares.client-security.headers.contentSecurityPolicy: "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; font-src 'self'; connect-src 'self'; media-src 'self' blob: data:; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests;"
+      traefik.http.middlewares.client-security.headers.frameDeny: 'true'
+      traefik.http.middlewares.client-security.headers.customResponseHeaders.Permissions-Policy: 'camera=(self), microphone=(self), geolocation=(self), payment=()'
+      traefik.http.middlewares.client-security.headers.customResponseHeaders.Cache-Control: 'no-store, no-cache, must-revalidate'
+      traefik.http.services.client.loadbalancer.server.port: 80
+    networks:
+      - default
+
+  server:
+    image: 689787741512.dkr.ecr.ap-south-1.amazonaws.com/prodioslabs/natachatbot-backend-1lajgr:latest
+    env_file: ./server/.env
+    restart: unless-stopped
+    labels:
+      traefik.enable: 'true'
+      traefik.http.routers.server.rule: Host(`chat.nata-app.org`) && PathPrefix(`/chatbot/api`)
+      traefik.http.routers.server.entrypoints: web
+      traefik.http.routers.server-secure.rule: Host(`chat.nata-app.org`) && PathPrefix(`/chatbot/api`)
+      traefik.http.routers.server-secure.entrypoints: websecure
+      traefik.http.routers.server-secure.tls: true
+      traefik.http.routers.server-secure.tls.certresolver: letsencrypt
+      traefik.http.services.server.loadbalancer.server.port: 4000
+    networks:
+      - default
+
+  # qdrant:
+  #   image: qdrant/qdrant:latest
+  #   container_name: qdrant
+  #   ports:
+  #     - '6333:6333'
+  #   volumes:
+  #     - qdrant_data:/qdrant/storage
+  #     - ./qdrant_config.yaml:/qdrant/config/config.yaml
+  #   restart: unless-stopped
+  #   networks:
+  #     - default
+
+networks:
+  default:
+    driver: bridge
